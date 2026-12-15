@@ -30,6 +30,6 @@ only argument. Keep credentials outside this checkout. Only grant access to clie
 you trust to request photographs. Require confirmation in the client before capture.
 
 The only tool, `camera_snapshot()`, skips ten warm-up frames and returns one
-1280×720 JPEG per call. The server writes no photos to disk. The receiving
+1280×720 JPEG per call. The server uses a private temporary JPEG in /dev/shm and removes it after capture. The receiving
 client may store the image. Tests mock the camera and do not verify live hardware.
 There is no background stream, motor control or public HTTP listener.

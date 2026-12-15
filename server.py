@@ -1,5 +1,7 @@
 """On-demand Yahboom webcam adapter for MCP over stdio."""
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 
 from mcp.server.fastmcp import FastMCP, Image
@@ -14,18 +16,24 @@ def camera_snapshot() -> Image:
     if not camera.acquire(blocking=False):
         raise RuntimeError("A snapshot is already in progress.")
     try:
-        frame = subprocess.check_output(
-            ["/usr/bin/fswebcam", "-d", "/dev/video0", "-r", "1280x720",
-             "--no-banner", "-S", "10", "--jpeg", "85", "-"],
-            timeout=15, stderr=subprocess.PIPE, env={"PATH": "/usr/bin:/bin"})
+        with TemporaryDirectory(dir="/dev/shm", prefix="ava-") as folder:
+            output = Path(folder) / "frame.jpg"
+            result = subprocess.run(
+                ["/usr/bin/fswebcam", "-d", "/dev/video0", "-r", "1280x720",
+                 "--no-banner", "-S", "10", str(output)],
+                timeout=15, capture_output=True, env={"PATH": "/usr/bin:/bin"})
+            frame = output.read_bytes() if output.is_file() else b""
+            if result.returncode or not (frame.startswith(b"\xff\xd8")
+                                         and frame.endswith(b"\xff\xd9")):
+                log = result.stderr.decode(errors="replace").strip().splitlines()
+                detail = log[-1][:200] if log else "No camera diagnostics"
+                raise RuntimeError(
+                    f"Capture failed (exit {result.returncode}, {len(frame)} bytes). "
+                    f"{detail}. Check fuser -v /dev/video0.")
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("Camera timed out after 15 seconds.") from exc
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError("Capture failed. Check permissions and fuser -v /dev/video0.") from exc
     finally:
         camera.release()
-    if not frame.startswith(b"\xff\xd8") or not frame.endswith(b"\xff\xd9"):
-        raise RuntimeError("Camera did not return a complete JPEG.")
     return Image(data=frame, format="jpeg")
 
 

@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 import server
@@ -9,18 +10,34 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
         tools = await server.server.list_tools()
         self.assertEqual([t.name for t in tools], ["camera_snapshot"])
 
-    @patch("server.subprocess.check_output")
+    @patch("server.subprocess.run")
     def test_frame(self, capture):
-        capture.return_value = b"\xff\xd8test\xff\xd9"
+        def save(args, **kwargs):
+            Path(args[-1]).write_bytes(b"\xff\xd8test\xff\xd9")
+            return subprocess.CompletedProcess(args, 0, b"status", b"")
+        capture.side_effect = save
         result = server.camera_snapshot().to_image_content()
         self.assertEqual(result.mimeType, "image/jpeg")
-        self.assertEqual(capture.call_args.args[0][-1], "-")
+        path = Path(capture.call_args.args[0][-1])
+        self.assertEqual(path.suffix, ".jpg")
+        self.assertFalse(path.parent.exists())
 
-    @patch("server.subprocess.check_output")
+    @patch("server.subprocess.run")
     def test_failure_releases_camera(self, capture):
         capture.side_effect = [subprocess.TimeoutExpired("fswebcam", 15),
-                               subprocess.CalledProcessError(1, "fswebcam"), b"bad"]
-        for _ in range(3):
-            with self.assertRaises(RuntimeError):
+                               subprocess.CompletedProcess([], 1, b"", b"busy"),
+                               subprocess.CompletedProcess([], 0, b"", b"no frame")]
+        for expected in ("timed out", "busy", "no frame"):
+            with self.assertRaisesRegex(RuntimeError, expected):
                 server.camera_snapshot()
             self.assertFalse(server.camera.locked())
+            self.assertFalse(Path(capture.call_args.args[0][-1]).parent.exists())
+
+    @patch("server.subprocess.run")
+    def test_truncated(self, capture):
+        def save(args, **kwargs):
+            Path(args[-1]).write_bytes(b"\xff\xd8")
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        capture.side_effect = save
+        with self.assertRaisesRegex(RuntimeError, "2 bytes"):
+            server.camera_snapshot()
