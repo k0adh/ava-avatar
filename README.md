@@ -60,3 +60,35 @@ for five minutes from its modification time. Removing the marker blocks future
 commands. Expiry does not release servo torque or interrupt an existing move.
 The one-second rate limit is per server process. Avoid concurrent local and
 remote control. Keep client confirmation enabled. No wheels are exposed.
+
+## Updating the Pi over MCP
+
+The tunnel launches Python source. This updates ava-avatar, leaving the tunnel
+client and virtual environment alone. Use a regular Git clone on main.
+After installing this version and restarting the tunnel, refresh MCP discovery.
+
+* `update_status()` reports the startup SHA, checkout SHA, staged SHA, previous
+  SHA and whether Git sees local edits.
+* `stage_update(commit_sha)` downloads from https://github.com/k0adh/ava-avatar.git
+  and stages only the exact 40-character lowercase main tip if it descends
+  from the checkout. It leaves the running files alone.
+
+Review the diff on the Pi before applying. Tests and imports run as your user
+with hardware access, even in a temporary worktree. Check dependency changes
+manually. Stop the tunnel before applying and keep the head disabled.
+
+```sh
+cd ~/ava-avatar
+git diff HEAD refs/ava/staged
+git rev-parse refs/ava/staged
+# Substitute the full SHA you reviewed below.
+rm -f .head-enabled
+.venv/bin/python updater.py apply REVIEWED_SHA
+```
+
+Apply requires clean main, runs unit tests and imports the staged server before
+fast-forwarding. Restart with `tunnel-client run --profile ava-tar` and check
+update_status after refreshing discovery. If startup fails, stop the tunnel
+and run `.venv/bin/python updater.py rollback PREVIOUS_SHA` with the previous
+SHA printed by apply. Restart the tunnel. Rollback detaches HEAD and preserves
+main. Use `git switch main` only when ready to return to that version.

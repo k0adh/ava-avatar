@@ -1,5 +1,6 @@
 """On-demand Yahboom webcam adapter for MCP over stdio."""
 import subprocess
+import updater
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -45,6 +46,24 @@ def camera_head(axis: Axis, angle: int) -> str:
     """
     with camera:
         return move(axis, angle)
+
+
+try:
+    STARTED_AT_SHA = updater.revision("HEAD")
+except RuntimeError:
+    STARTED_AT_SHA = None
+
+
+@server.tool()
+def update_status() -> dict:
+    """Report startup and checkout commits, staged update and local edits."""
+    return {"startup": STARTED_AT_SHA, **updater.status()}
+
+
+@server.tool()
+def stage_update(commit_sha: str) -> dict:
+    """Fetch the exact public ava-avatar main tip. No checkout, execution or restart."""
+    return updater.stage(commit_sha)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import server
 class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery(self):
         tools = await server.server.list_tools()
-        self.assertCountEqual([t.name for t in tools], ["camera_snapshot", "camera_head"])
+        self.assertCountEqual([t.name for t in tools], ["camera_snapshot", "camera_head", "stage_update", "update_status"])
 
     @patch("server.subprocess.run")
     def test_frame(self, capture):
