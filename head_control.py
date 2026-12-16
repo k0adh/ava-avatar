@@ -19,16 +19,36 @@ def write_servo(channel, angle):
         bus.write_i2c_block_data(0x2B, 0x02, [channel, angle])
 
 
-def move(axis: Axis, angle: int) -> str:
-    global last_write
+def validate(axis, angle):
     if axis not in CHANNELS or type(angle) is not int or angle not in ANGLES:
         raise ValueError("Choose pan or tilt and 85, 90 or 95 degrees.")
+
+def enabled():
+    try:
+        age = time.time() - GATE.stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return 0 <= age < 300
+
+
+def sample_key():
+    """Read only KEY1 for five seconds. Constant reads cannot diagnose a hang."""
+    from smbus2 import SMBus
+    samples = []
+    with lock, SMBus(1) as bus:
+        for _ in range(50):
+            samples.append(bus.read_i2c_block_data(0x2B, 0x0D, 1)[0])
+            time.sleep(0.1)
+    return {"values": sorted(set(samples)), "samples": len(samples),
+            "transitions": sum(a != b for a,b in zip(samples, samples[1:])),
+            "head_enabled": enabled()}
+
+
+def move(axis: Axis, angle: int) -> str:
+    global last_write
+    validate(axis, angle)
     with lock:
-        try:
-            age = time.time() - GATE.stat().st_mtime
-        except FileNotFoundError:
-            age = 300
-        if not 0 <= age < 300:
+        if not enabled():
             raise RuntimeError("Head disabled. Enable locally for five minutes.")
         now = time.monotonic()
         if now - last_write < 1:

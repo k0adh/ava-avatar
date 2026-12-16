@@ -1,4 +1,5 @@
 """On-demand Yahboom webcam adapter for MCP over stdio."""
+import time
 import subprocess
 import updater
 from pathlib import Path
@@ -6,7 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from mcp.server.fastmcp import FastMCP, Image
-from head_control import Axis, move
+from head_control import Axis, move, enabled, validate, sample_key
 
 server = FastMCP("Ava Avatar")
 camera = Lock()
@@ -17,6 +18,13 @@ def camera_snapshot() -> Image:
     """Capture and share one JPEG from the robot's USB camera on request."""
     if not camera.acquire(blocking=False):
         raise RuntimeError("A snapshot is already in progress.")
+    try:
+        return Image(data=capture(), format="jpeg")
+    finally:
+        camera.release()
+
+
+def capture():
     try:
         with TemporaryDirectory(dir="/dev/shm", prefix="ava-") as folder:
             output = Path(folder) / "frame.jpg"
@@ -34,9 +42,39 @@ def camera_snapshot() -> Image:
                     f"{detail}. Check fuser -v /dev/video0.")
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("Camera timed out after 15 seconds.") from exc
-    finally:
-        camera.release()
-    return Image(data=frame, format="jpeg")
+    return frame
+
+
+@server.tool()
+def controller_key_test() -> dict:
+    """Sample KEY1 for five seconds. Press and release during the test. No motion."""
+    with camera:
+        return sample_key()
+
+
+@server.tool()
+def head_probe(axis: Axis, angle: int) -> dict:
+    """Capture two local images around ONE physical head command. No image upload.
+    Absolute target 85, 90 or 95. Reports scene displacement, never servo position.
+    """
+    validate(axis, angle)
+    with camera:
+        if not enabled():
+            raise RuntimeError("Head disabled. Enable locally for five minutes.")
+        from vision import decode, offset
+        before = decode(capture())
+        result = {"axis": axis, "target": angle, "position_verified": False}
+        try:
+            move(axis, angle)
+        except OSError as exc:
+            return dict(result, write="uncertain", errno=exc.errno, scene="unknown")
+        result["write"] = "sent"
+        time.sleep(0.6)
+        try:
+            result.update(offset(before, decode(capture())))
+        except Exception as exc:
+            result.update(scene="unknown", post_error=type(exc).__name__)
+        return result
 
 
 @server.tool()

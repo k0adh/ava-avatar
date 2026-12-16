@@ -92,3 +92,33 @@ update_status after refreshing discovery. If startup fails, stop the tunnel
 and run `.venv/bin/python updater.py rollback PREVIOUS_SHA` with the previous
 SHA printed by apply. Restart the tunnel. Rollback detaches HEAD and preserves
 main. Use `git switch main` only when ready to return to that version.
+
+## Diagnosing an unresponsive head
+
+Ava uses smbus2 directly. No Yahboom Python package or factory daemon is
+required by these tools. Keep the existing camera and motion precautions.
+Install requirements before applying this release. Refresh MCP discovery
+after restarting the tunnel.
+
+* `controller_key_test()` samples bus 1, address 0x2B, register 0x0D for
+  five seconds. Press and release KEY1 repeatedly while sampling. A constant
+  result alone cannot establish a firmware fault.
+* `head_probe("pan", 95)` takes a local baseline, issues one absolute target
+  under the existing enable gate, waits 600 ms and takes another local image.
+  Frames stay on the Pi. Raw camera_head remains available without photographs.
+  Keep the base and scene still. Do not automatically retry a timeout or a
+  failed post-capture. The servo may already have moved.
+
+The probe compares twelve patches at 160 by 90 resolution. Positive dx means
+scene features moved right, positive dy means down. A fixed background moving
+right suggests a leftward pan. Axis assignment and physical level still need
+calibration. A shifted scene does not prove the shaft reached the target.
+Low contrast, repeated patterns, lighting changes or excessive motion can
+produce an inconclusive reading. No clear shift can also mean the head was
+already at its target.
+
+For a local read-only check with the tunnel stopped:
+
+```sh
+.venv/bin/python -c 'from head_control import sample_key; print(sample_key())'
+```
