@@ -60,3 +60,16 @@ class Probe(unittest.TestCase):
             self.assertEqual(server.controller_key_test()["transitions"],2)
         bus.write_i2c_block_data.assert_not_called()
         bus.read_i2c_block_data.assert_called_with(0x2b,0x0d,1)
+
+    def test_axis(self):
+        import neck_test
+        def frame(x):
+            return dict(scene="shifted", write="sent", dx_160=x, dy_90=0)
+        with patch.object(neck_test.time, "sleep"), patch.object(neck_test, "head_probe") as probe:
+            probe.side_effect = [frame(8), frame(-8)]
+            self.assertIn("left", neck_test.check_axis("pan"))
+            probe.reset_mock()
+            probe.side_effect = [dict(scene="unknown", write="sent")]
+            with self.assertRaises(RuntimeError):
+                neck_test.check_axis("tilt")
+            probe.assert_called_once_with("tilt", 30)

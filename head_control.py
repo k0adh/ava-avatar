@@ -7,7 +7,9 @@ from typing import Literal
 
 Axis = Literal["pan", "tilt"]
 CHANNELS = {"pan": 1, "tilt": 2}
-ANGLES = (85, 90, 95)
+# camservoInitFunction maps (pulse - 500) / 10 to these targets.
+HOME = {"pan": 90, "tilt": 25}
+ANGLES = {"pan": (85, 90, 95), "tilt": (20, 25, 30)}
 GATE = Path(__file__).resolve().with_name(".head-enabled")
 lock = Lock()
 last_write = float("-inf")
@@ -20,8 +22,8 @@ def write_servo(channel, angle):
 
 
 def validate(axis, angle):
-    if axis not in CHANNELS or type(angle) is not int or angle not in ANGLES:
-        raise ValueError("Choose pan or tilt and 85, 90 or 95 degrees.")
+    if axis not in CHANNELS or type(angle) is not int or angle not in ANGLES[axis]:
+        raise ValueError("Pan accepts 85/90/95, tilt accepts 20/25/30.")
 
 def enabled():
     try:
@@ -58,9 +60,30 @@ def move(axis: Axis, angle: int) -> str:
     return f"Sent {axis} target {angle} degrees. Position unverified."
 
 
-if __name__ == "__main__":
+def home():
+    """Local supervised reference pose. Recheck enablement before each write."""
+    move("pan", HOME["pan"])
+    time.sleep(1.1)
+    move("tilt", HOME["tilt"])
+    return "Sent pan 90 and tilt 25. Position unverified."
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("axis", choices=CHANNELS)
-    parser.add_argument("angle", type=int, choices=ANGLES)
+    parser.add_argument("axis", choices=["home", *CHANNELS])
+    parser.add_argument("angle", type=int, nargs="?")
     args = parser.parse_args()
-    print(move(args.axis, args.angle))
+    if args.axis == "home":
+        if args.angle is not None:
+            parser.error("home takes no angle")
+        print(home())
+    else:
+        try:
+            validate(args.axis, args.angle)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(move(args.axis, args.angle))
+
+
+if __name__ == "__main__":
+    main()

@@ -55,7 +55,7 @@ def controller_key_test() -> dict:
 @server.tool()
 def head_probe(axis: Axis, angle: int) -> dict:
     """Capture two local images around ONE physical head command. No image upload.
-    Absolute target 85, 90 or 95. Reports scene displacement, never servo position.
+    Pan 85/90/95, tilt 20/25/30 degrees. Reports scene displacement, never servo position.
     """
     validate(axis, angle)
     with camera:
@@ -79,7 +79,7 @@ def head_probe(axis: Axis, angle: int) -> dict:
 
 @server.tool()
 def camera_head(axis: Axis, angle: int) -> str:
-    """Physically move one camera axis to 85, 90 or 95 absolute degrees.
+    """Physically move one camera axis to an absolute target. Pan 85/90/95, tilt 20/25/30 degrees.
     Requires local enablement. No photo is taken. No position feedback.
     """
     with camera:

@@ -21,11 +21,11 @@ class HeadTests(unittest.TestCase):
                 head.move("pan", 90)
         self.gate.stat.side_effect = FileNotFoundError
         with self.assertRaises(RuntimeError):
-            head.move("tilt", 90)
+            head.move("tilt", 25)
         self.bus.assert_not_called()
 
     def test_bounds(self):
-        for args in [("pan", 0), ("tilt", 110), ("pan", 91), ("motor", 90)]:
+        for args in [("pan", 0), ("tilt", 110), ("pan", 91), ("motor", 90), ("pan", 25), ("tilt", 85), ("tilt", 90), ("tilt", 95)]:
             with self.assertRaises(ValueError):
                 head.move(*args)
         self.bus.assert_not_called()
@@ -34,12 +34,25 @@ class HeadTests(unittest.TestCase):
         with patch.object(head.time, "monotonic", return_value=10):
             head.move("pan", 85)
             with self.assertRaises(RuntimeError):
-                head.move("tilt", 95)
+                head.move("tilt", 30)
         self.bus.assert_called_once_with(1)
         self.write.assert_called_once_with(0x2B, 2, [1, 85])
 
     def test_tilt_failure(self):
         self.write.side_effect = OSError("bus error")
         with self.assertRaises(OSError):
-            head.move("tilt", 95)
-        self.write.assert_called_once_with(0x2B, 2, [2, 95])
+            head.move("tilt", 30)
+        self.write.assert_called_once_with(0x2B, 2, [2, 30])
+
+    def test_factory_home(self):
+        from unittest.mock import call
+        with patch.object(head.time, "sleep"), patch.object(head.time, "monotonic", side_effect=[1, 3]):
+            head.home()
+        self.assertEqual(self.write.call_args_list, [
+            call(43, 2, [1, 90]), call(43, 2, [2, 25])])
+
+    def test_home_cancel(self):
+        with patch.object(head.time, "sleep"), patch.object(head, "enabled", side_effect=[True, False]):
+            with self.assertRaises(RuntimeError):
+                head.home()
+        self.write.assert_called_once_with(43, 2, [1, 90])

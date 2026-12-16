@@ -38,7 +38,7 @@ There is no background stream, wheel control or public HTTP listener.
 
 The factory driver uses I2C bus 1, address 0x2B, register 0x02 and a two-byte
 payload. We provisionally map pan to servo 1 and tilt to servo 2. Verify both on
-your unit. Only absolute targets 85, 90 and 95 degrees are accepted. The first
+your unit. Pan accepts 85/90/95 and tilt accepts 20/25/30 degrees. The first
 move can be large. No angle feedback or automatic centering is available.
 
 Keep the base stationary, check cable slack and head clearance, and keep power
@@ -51,7 +51,16 @@ touch .head-enabled
 .venv/bin/python head_control.py pan 90
 ```
 
-Check for binding or buzzing before trying pan 85, pan 90, then tilt 90.
+The factory camservoInitFunction sets pan 90 then tilt 25. This is a
+reference pose. Physical level and left/right depend on mounting.
+For a supervised test with the tunnel stopped and marker enabled, run
+`.venv/bin/python neck_test.py`. This prompts before homing and before each
+axis test, uses local photographs and removes the marker on exit. Each test
+moves five nominal degrees from home and returns if the write succeeded and
+the post-capture completed. Keep the background fixed and well lit. An
+interrupted or failed run may leave the head off centre. Check for binding or
+buzzing before continuing. To request just the reference pose locally use
+`.venv/bin/python head_control.py home` with the marker enabled.
 Cut power if the mechanism strains. Wait for each movement to finish.
 Remove the marker with `rm -f .head-enabled` before restarting the tunnel.
 Refresh connector discovery to see camera_head(axis, angle). For a supervised
