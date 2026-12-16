@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from mcp.server.fastmcp import FastMCP, Image
+from head_control import Axis, move
 
 server = FastMCP("Ava Avatar")
 camera = Lock()
@@ -35,6 +36,15 @@ def camera_snapshot() -> Image:
     finally:
         camera.release()
     return Image(data=frame, format="jpeg")
+
+
+@server.tool()
+def camera_head(axis: Axis, angle: int) -> str:
+    """Physically move one camera axis to 85, 90 or 95 absolute degrees.
+    Requires local enablement. No photo is taken. No position feedback.
+    """
+    with camera:
+        return move(axis, angle)
 
 
 if __name__ == "__main__":
