@@ -99,8 +99,8 @@ def update_status() -> dict:
 
 
 @server.tool()
-def stage_update(commit_sha: str) -> dict:
-    """Fetch the exact public ava-avatar main tip. No checkout, execution or restart."""
+def stage_update(commit_sha: str | None = None) -> dict:
+    """Stage latest ava-avatar main, optionally requiring an exact SHA. No execution or restart."""
     return updater.stage(commit_sha)
 
 

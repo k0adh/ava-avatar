@@ -69,9 +69,18 @@ After installing this version and restarting the tunnel, refresh MCP discovery.
 
 * `update_status()` reports the startup SHA, checkout SHA, staged SHA, previous
   SHA and whether Git sees local edits.
-* `stage_update(commit_sha)` downloads from https://github.com/k0adh/ava-avatar.git
-  and stages only the exact 40-character lowercase main tip if it descends
-  from the checkout. It leaves the running files alone.
+* `stage_update()` fetches the latest public https://github.com/k0adh/ava-avatar.git
+  main tip. Only fast-forward updates can be staged. An up-to-date checkout
+  clears stale staging. `stage_update(commit_sha)` additionally requires the
+  full lowercase main SHA. Both leave active files alone.
+
+After staging over MCP, stop the running tunnel with Ctrl-C. Run
+`bash ~/ava-avatar/tunnel.sh` to disable head motion, review the exact staged
+diff and start the tunnel. Type **apply** to test and install the reviewed
+commit. Enter alone keeps the current version and restarts it. If nothing
+is staged it just starts the tunnel. A failed install exits before restart.
+The script uses your existing ava-tar profile and environment. Refresh connector
+discovery for new tool schemas. The manual alternative follows.
 
 Review the diff on the Pi before applying. Tests and imports run as your user
 with hardware access, even in a temporary worktree. Check dependency changes

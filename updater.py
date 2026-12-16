@@ -56,14 +56,22 @@ def status():
             "previous": revision(PREVIOUS), "dirty": bool(git("status", "--porcelain"))}
 
 
-def stage(sha):
-    validate(sha)
+def stage(sha=None):
+    if sha is not None:
+        validate(sha)
     with exclusive():
         git("-c", "http.followRedirects=false", "fetch", "--no-tags",
             "--no-recurse-submodules", "--no-write-fetch-head", URL,
             "+refs/heads/main:refs/ava/candidate")
-        if revision("refs/ava/candidate") != sha:
+        tip = revision("refs/ava/candidate")
+        if not tip:
+            raise RuntimeError("Fetch did not produce a main tip")
+        if sha is not None and tip != sha:
             raise ValueError("Requested SHA differs from GitHub main. Staging unchanged.")
+        sha = tip
+        if revision("HEAD") == sha:
+            git("update-ref", "-d", STAGED)
+            return {"current": sha, "staged": None, "active_files_changed": False}
         git("merge-base", "--is-ancestor", "HEAD", sha)
         git("update-ref", STAGED, sha)
         return {"staged": sha, "active_files_changed": False}

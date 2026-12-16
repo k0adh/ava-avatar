@@ -54,3 +54,29 @@ class Updates(unittest.TestCase):
         (self.local / "server.py").write_text("local")
         with self.assertRaises(RuntimeError):
             u.apply(self.new)
+
+    def test_latest(self):
+        self.assertEqual(u.stage()["staged"], self.new)
+        self.assertEqual(u.revision("HEAD"), self.old)
+        newer = self.commit("server = 3")
+        with self.assertRaises(ValueError):
+            u.stage(self.new)
+        self.assertEqual(u.revision(u.STAGED), self.new)
+        self.assertEqual(u.stage()["staged"], newer)
+        with self.assertRaises(ValueError):
+            u.apply(self.new)
+
+    def test_current(self):
+        u.stage()
+        u.git("merge", "--ff-only", self.new)
+        self.assertIsNone(u.stage()["staged"])
+        self.assertIsNone(u.revision(u.STAGED))
+
+    def test_diverged(self):
+        (self.local / "extra").write_text("local")
+        u.git("add", "extra")
+        u.git("-c", "user.name=test", "-c", "user.email=test@example.org",
+              "commit", "-qm", "diverged")
+        with self.assertRaises(RuntimeError):
+            u.stage()
+        self.assertIsNone(u.revision(u.STAGED))
