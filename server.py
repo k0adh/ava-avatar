@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from mcp.server.fastmcp import FastMCP, Image
-from head_control import Axis, move, enabled, validate, sample_key
+from pydantic import StrictInt
+from head_control import Axis, TARGETS, move, enabled, validate, sample_key
 
 server = FastMCP("Ava Avatar")
 camera = Lock()
@@ -52,11 +53,11 @@ def controller_key_test() -> dict:
         return sample_key()
 
 
-@server.tool()
-def head_probe(axis: Axis, angle: int) -> dict:
-    """Capture two local images around ONE physical head command. No image upload.
-    Pan 85/90/95, tilt 20/25/30 degrees. Reports scene displacement, never servo position.
-    """
+@server.tool(description=(
+    "Capture two local images around one absolute head command. " + TARGETS +
+    " Requires local enablement. Returns scene displacement only. No image upload."
+))
+def head_probe(axis: Axis, angle: StrictInt) -> dict:
     validate(axis, angle)
     with camera:
         if not enabled():
@@ -77,11 +78,11 @@ def head_probe(axis: Axis, angle: int) -> dict:
         return result
 
 
-@server.tool()
-def camera_head(axis: Axis, angle: int) -> str:
-    """Physically move one camera axis to an absolute target. Pan 85/90/95, tilt 20/25/30 degrees.
-    Requires local enablement. No photo is taken. No position feedback.
-    """
+@server.tool(description=(
+    "Physically move one camera axis to an absolute target. " + TARGETS +
+    " Requires local enablement. No photo is taken. No position feedback."
+))
+def camera_head(axis: Axis, angle: StrictInt) -> str:
     with camera:
         return move(axis, angle)
 

@@ -36,10 +36,18 @@ There is no background stream, wheel control or public HTTP listener.
 
 ## Camera head bench test
 
-The factory driver uses I2C bus 1, address 0x2B, register 0x02 and a two-byte
-payload. We provisionally map pan to servo 1 and tilt to servo 2. Verify both on
-your unit. Pan accepts 85/90/95 and tilt accepts 20/25/30 degrees. The first
-move can be large. No angle feedback or automatic centering is available.
+The head uses I2C bus 1, address 0x2B, register 0x02 and a two-byte payload
+`[servo, angle]`. The CLI, `camera_head` and `head_probe` accept the same
+absolute targets in 5° increments.
+
+| Axis | Servo | Allowed targets | Factory home |
+| --- | --- | --- | --- |
+| Pan | 1 | 60° through 120° | 90° |
+| Tilt | 2 | 15° through 45° | 25° |
+
+These limits leave room for larger test movements. Verify the direction and
+clearance on your own unit. The first move can be large. Repeating a target
+does not add another step. There is no angle feedback or automatic centering.
 
 Keep the base stationary, check cable slack and head clearance, and keep power
 within reach. Stop competing controllers. Run as a user with access to
@@ -51,13 +59,19 @@ touch .head-enabled
 .venv/bin/python head_control.py pan 90
 ```
 
-The factory camservoInitFunction sets pan 90 then tilt 25. This is a
-reference pose. Physical level and left/right depend on mounting.
+The factory camservoInitFunction sets pan 90 then tilt 25. Physical level and
+left/right depend on mounting. To check tilt alone, start with a clear view
+of a fixed, textured background and adequate clearance. From the reference
+pose, `head_probe("tilt", 40)` requests a 15° change without sending a pan
+command. Inspect the result before requesting a return to 25°.
+
 For a supervised test with the tunnel stopped and marker enabled, run
 `.venv/bin/python neck_test.py`. This prompts before homing and before each
 axis test, uses local photographs and removes the marker on exit. Each test
-moves five nominal degrees from home and returns if the write succeeded and
-the post-capture completed. Keep the background fixed and well lit. An
+requests 5° above home by default. Use `--step 10` or `--step 15` if a
+smaller change is hard to see. For example, `--step 15` tests pan 105° and
+tilt 40°, returning each axis to its home target after a successful write
+and post-capture. Keep the background fixed and well lit. An
 interrupted or failed run may leave the head off centre. Check for binding or
 buzzing before continuing. To request just the reference pose locally use
 `.venv/bin/python head_control.py home` with the marker enabled.
@@ -121,16 +135,17 @@ after restarting the tunnel.
 * `controller_key_test()` samples bus 1, address 0x2B, register 0x0D for
   five seconds. Press and release KEY1 repeatedly while sampling. A constant
   result alone cannot establish a firmware fault.
-* `head_probe("pan", 95)` takes a local baseline, issues one absolute target
+* `head_probe("pan", 105)` takes a local baseline, issues one absolute target
   under the existing enable gate, waits 600 ms and takes another local image.
   Frames stay on the Pi. Raw camera_head remains available without photographs.
   Keep the base and scene still. Do not automatically retry a timeout or a
   failed post-capture. The servo may already have moved.
 
-The probe compares twelve patches at 160 by 90 resolution. Positive dx means
-scene features moved right, positive dy means down. A fixed background moving
-right suggests a leftward pan. Axis assignment and physical level still need
-calibration. A shifted scene does not prove the shaft reached the target.
+The probe compares 16 patches at 160 by 90 resolution. It searches up to
+80 pixels horizontally or 45 vertically with some cross-axis drift. Positive
+dx means scene features moved right, positive dy means down. A fixed background
+moving right suggests a leftward pan. A downward scene shift suggests an
+upward tilt. A shifted scene does not prove the shaft reached the target.
 Low contrast, repeated patterns, lighting changes or excessive motion can
 produce an inconclusive reading. No clear shift can also mean the head was
 already at its target.

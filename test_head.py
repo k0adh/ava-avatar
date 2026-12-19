@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 import head_control as head
 
 
@@ -18,17 +18,29 @@ class HeadTests(unittest.TestCase):
         for timestamp in (-200, 102):
             self.gate.stat.return_value.st_mtime = timestamp
             with self.assertRaises(RuntimeError):
-                head.move("pan", 90)
+                head.move("pan", 120)
         self.gate.stat.side_effect = FileNotFoundError
         with self.assertRaises(RuntimeError):
-            head.move("tilt", 25)
+            head.move("tilt", 45)
         self.bus.assert_not_called()
 
     def test_bounds(self):
-        for args in [("pan", 0), ("tilt", 110), ("pan", 91), ("motor", 90), ("pan", 25), ("tilt", 85), ("tilt", 90), ("tilt", 95)]:
-            with self.assertRaises(ValueError):
+        for args in [("pan", 55), ("pan", 125), ("pan", 91), ("motor", 90),
+                     ("tilt", 10), ("tilt", 50), ("tilt", 39), ("tilt", 90),
+                     ("pan", 60.0), ("tilt", "45"), ("pan", True)]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
                 head.move(*args)
         self.bus.assert_not_called()
+
+    def test_all_targets_use_factory_channels(self):
+        expected = []
+        with patch.object(head.time, "monotonic", side_effect=range(20)):
+            for axis, channel, targets in (("pan", 1, range(60, 121, 5)),
+                                           ("tilt", 2, range(15, 46, 5))):
+                for angle in targets:
+                    head.move(axis, angle)
+                    expected.append(call(0x2B, 0x02, [channel, angle]))
+        self.assertEqual(self.write.call_args_list, expected)
 
     def test_pan_and_cooldown(self):
         with patch.object(head.time, "monotonic", return_value=10):
@@ -45,7 +57,6 @@ class HeadTests(unittest.TestCase):
         self.write.assert_called_once_with(0x2B, 2, [2, 30])
 
     def test_factory_home(self):
-        from unittest.mock import call
         with patch.object(head.time, "sleep"), patch.object(head.time, "monotonic", side_effect=[1, 3]):
             head.home()
         self.assertEqual(self.write.call_args_list, [

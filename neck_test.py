@@ -1,13 +1,14 @@
 """Supervised local head test using the same probes as MCP."""
+import argparse
 import time
 
-from head_control import HOME, GATE, enabled, home
+from head_control import HOME, GATE, STEP, enabled, home
 from server import head_probe
 
 
-def check_axis(axis):
+def check_axis(axis, step=STEP):
     results = []
-    for target in (HOME[axis]+5, HOME[axis]):
+    for target in (HOME[axis] + step, HOME[axis]):
         time.sleep(1.1)
         result = head_probe(axis, target)
         print(result, flush=True)
@@ -29,6 +30,10 @@ def check_axis(axis):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--step", type=int, choices=(STEP, 10, 15), default=STEP,
+                        help="Degrees above home for each confirmed round trip (default 5).")
+    args = parser.parse_args()
     if not enabled():
         raise SystemExit("Enable locally with touch .head-enabled")
     try:
@@ -36,9 +41,10 @@ def main():
             return
         print(home())
         for axis in HOME:
-            if input(f"Type {axis} to test +5 and return, Enter to stop: ") != axis:
+            target = HOME[axis] + args.step
+            if input(f"Type {axis} to test {target} then {HOME[axis]}, Enter to stop: ") != axis:
                 return
-            print(axis, check_axis(axis))
+            print(axis, check_axis(axis, args.step))
     finally:
         GATE.unlink(missing_ok=True)
 

@@ -3,12 +3,23 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 import server
+import head_control
 
 
 class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery(self):
         tools = await server.server.list_tools()
         self.assertCountEqual([t.name for t in tools], ["head_probe", "controller_key_test", "camera_snapshot", "camera_head", "stage_update", "update_status"])
+        for t in tools:
+            if t.name in ("camera_head", "head_probe"):
+                self.assertIn(head_control.TARGETS, t.description)
+
+    async def test_remote_targets(self):
+        with patch("head_control.enabled", return_value=True), \
+             patch("head_control.last_write", float("-inf")), \
+             patch("head_control.write_servo") as write:
+            await server.server.call_tool("camera_head", {"axis": "pan", "angle": 120})
+            write.assert_called_once_with(1, 120)
 
     @patch("server.subprocess.run")
     def test_frame(self, capture):

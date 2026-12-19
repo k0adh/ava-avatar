@@ -9,7 +9,14 @@ Axis = Literal["pan", "tilt"]
 CHANNELS = {"pan": 1, "tilt": 2}
 # camservoInitFunction maps (pulse - 500) / 10 to these targets.
 HOME = {"pan": 90, "tilt": 25}
-ANGLES = {"pan": (85, 90, 95), "tilt": (20, 25, 30)}
+# These are supervised software limits, independent of the controller's travel.
+STEP = 5
+ANGLES = {"pan": range(60, 121, STEP), "tilt": range(15, 46, STEP)}
+TARGETS = (
+    f"Pan {ANGLES['pan'][0]} to {ANGLES['pan'][-1]} degrees, "
+    f"tilt {ANGLES['tilt'][0]} to {ANGLES['tilt'][-1]} degrees, "
+    f"both in {STEP}-degree increments."
+)
 GATE = Path(__file__).resolve().with_name(".head-enabled")
 lock = Lock()
 last_write = float("-inf")
@@ -23,7 +30,8 @@ def write_servo(channel, angle):
 
 def validate(axis, angle):
     if axis not in CHANNELS or type(angle) is not int or angle not in ANGLES[axis]:
-        raise ValueError("Pan accepts 85/90/95, tilt accepts 20/25/30.")
+        raise ValueError(TARGETS)
+
 
 def enabled():
     try:
@@ -71,7 +79,7 @@ def home():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("axis", choices=["home", *CHANNELS])
-    parser.add_argument("angle", type=int, nargs="?")
+    parser.add_argument("angle", type=int, nargs="?", help=TARGETS)
     args = parser.parse_args()
     if args.axis == "home":
         if args.angle is not None:
