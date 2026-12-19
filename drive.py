@@ -24,6 +24,7 @@ SIGNS = {
 }
 POWER = 50  # Controller units out of 255, not a measured speed.
 PULSE_MS = 180
+POLL_SECONDS = 0.01
 ARM_SECONDS = 90
 TICKET_SECONDS = 20
 COOLDOWN = 2.0
@@ -125,7 +126,7 @@ class Guard:
         self.ticket = None
         if self.remaining is not None:
             self.remaining -= 1
-        complete = False
+        reason = "guard_stopped"
         started = 0
         try:
             stop_all(self.bus)
@@ -133,18 +134,28 @@ class Guard:
             # must not cause a delayed start after the client gives up.
             deadline = now + PULSE_MS / 1000
             while self.active():
-                if reader.at_eof() or reader.exception() or key_pressed(self.bus):
+                if reader.at_eof() or reader.exception():
+                    reason = "client_disconnected"
                     break
-                if time.monotonic() >= deadline:
+                # A released KEY1 read can straddle the deadline. Stop as soon
+                # as the timer is due, whether a read or a sleep just finished.
+                if time.monotonic() < deadline and key_pressed(self.bus):
+                    reason = "key1_pressed_or_invalid"
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    if started < 4:
+                        reason = "incomplete_start"
+                    elif left < -POLL_SECONDS:
+                        reason = "timer_overrun"
+                    elif self.active():
+                        reason = None
                     break
                 if started < 4:
                     write(self.bus, started, POWER * SIGNS[direction][started])
                     started += 1
                 else:
-                    await asyncio.sleep(min(0.01, deadline - time.monotonic()))
-                    if time.monotonic() >= deadline:
-                        complete = self.active()
-                        break
+                    await asyncio.sleep(min(POLL_SECONDS, left))
         finally:
             # No network, camera, or subsequent MCP call in the stopping path.
             try:
@@ -155,10 +166,14 @@ class Guard:
             finally:
                 self.busy = False
                 self.ready_at = time.monotonic() + COOLDOWN
-                if not complete or self.remaining == 0:
+                if reason is not None or self.remaining == 0:
                     self.done.set()
-        return {"state": "completed" if complete else "interrupted", "direction": direction,
-                "nonzero_writes": started, "stop_writes": "sent", "motion_verified": False}
+        result = {"state": "completed" if reason is None else "interrupted",
+                  "direction": direction, "nonzero_writes": started,
+                  "stop_writes": "sent", "motion_verified": False}
+        if reason is not None:
+            result["reason"] = reason
+        return result
 
     async def handle(self, reader, writer):
         try:

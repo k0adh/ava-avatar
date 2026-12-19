@@ -155,10 +155,40 @@ controller read or an interrupted pulse. Losing the chat or tunnel alone
 can leave an idle guard armed. Restarting the Pi always starts disarmed.
 Keep motor power within reach in case a software stop fails.
 
+If a pulse returns `interrupted`, check its `reason` in the guard terminal.
+This can be a stop request or terminal loss (`guard_stopped`), a KEY1 stop
+or invalid sample, a disconnected client, an incomplete start, or a timer
+overrun of more than one polling interval. Verify that the wheels have
+stopped and resolve the cause before starting a new session. Never replay
+an interrupted command.
+
 Only the local foreground program arms the wheels. MCP communicates with
 it over a same-user Linux Unix socket. End the session before staging or
 installing an update. The head uses its own five-minute enablement window.
 Tests use simulated motors and isolated sockets.
+
+### Detach the SSH window while supervising
+
+The guard needs a foreground terminal. Shell backgrounding with `&` fails
+the foreground check and Ctrl+Z stops the guard. To free the SSH window,
+start a single session in [tmux](https://manpages.debian.org/bookworm/tmux/tmux.1.en.html)
+on the Pi. Install it with `sudo apt install tmux` if needed.
+
+```sh
+tmux new-session -s ava-floor -c "$HOME/ava-avatar" .venv/bin/python drive.py floor --stay
+```
+
+Wait for the ready message. Press **Ctrl+B**, release, then press **D** to
+detach. The guard stays in the foreground of its own terminal. The wheels
+remain armed after SSH disconnects. Stay at the robot. Use
+`tmux attach -t ava-floor` to watch it again. To stop it from any shell
+under the same account, run
+`~/ava-avatar/.venv/bin/python ~/ava-avatar/drive.py stop`. KEY1 also works.
+
+The tunnel is a separate process. To keep it up across SSH disconnects,
+start the launcher inside its own session with
+`tmux new-session -s ava-tar bash "$HOME/ava-avatar/tunnel.sh"`. Stop the
+old tunnel first. Review any pending update and check startup before detaching.
 
 ## Updating the Pi over MCP
 

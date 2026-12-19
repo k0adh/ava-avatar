@@ -193,6 +193,56 @@ class WheelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.guard.status()["persistent"])
         self.assertFalse(drive.Guard(self.bus, "floor").status()["persistent"])
 
+    async def test_key_read_at_pulse_deadline(self):
+        # Simulate a Pi that wakes just before the deadline. The final KEY1
+        # sample completes just after it, with either a pressed or released key.
+        for pressed, delay, expected in ((False, 0.0005, None),
+                                         (True, 0.0005, "key1_pressed_or_invalid"),
+                                         (False, 0.04, "timer_overrun")):
+            self.bus = Bus()
+            now = 0.0
+            poll_at = drive.PULSE_MS / 1000 - 0.00025
+
+            async def wake_early(seconds):
+                nonlocal now
+                now = min(now + seconds, poll_at)
+
+            def key(bus):
+                nonlocal now
+                if now >= poll_at:
+                    now += delay
+                    return pressed
+                return False
+
+            with self.subTest(pressed=pressed, delay=delay), \
+                    patch("drive.foreground", return_value=True), \
+                    patch("drive.time") as clock, patch("drive.key_pressed", key), \
+                    patch("asyncio.sleep", wake_early):
+                clock.monotonic.side_effect = lambda: now
+                self.guard = drive.Guard(self.bus, "floor", stay=True)
+                result = await self.step()
+                self.assertEqual(result["nonzero_writes"], 4)
+                self.assertEqual(result.get("reason"), expected)
+                self.assertEqual(result["state"], "interrupted" if expected else "completed")
+                self.assertEqual(self.guard.done.is_set(), bool(expected))
+                self.stopped()
+
+    async def test_slow_preflight_prevents_late_start(self):
+        self.guard = drive.Guard(self.bus, "floor")
+        with patch("drive.time") as clock:
+            clock.monotonic.return_value = time.monotonic()
+
+            def slow_key(bus):
+                clock.monotonic.return_value += 0.2
+                return False
+
+            with patch("drive.key_pressed", slow_key):
+                result = await self.step()
+        self.assertEqual(result["reason"], "incomplete_start")
+        self.assertTrue(self.guard.done.is_set())
+        self.assertFalse(self.bus.starts())
+        self.stopped()
+
     async def test_stay_losing_terminal_disarms_even_with_unused_ticket(self):
         foreground = self.enterContext(patch("drive.foreground", return_value=True))
         self.guard = drive.Guard(self.bus, "floor", stay=True)
