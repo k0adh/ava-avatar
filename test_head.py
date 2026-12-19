@@ -1,4 +1,5 @@
 import unittest
+from itertools import count
 from unittest.mock import MagicMock, call, patch
 import head_control as head
 
@@ -21,12 +22,12 @@ class HeadTests(unittest.TestCase):
                 head.move("pan", 120)
         self.gate.stat.side_effect = FileNotFoundError
         with self.assertRaises(RuntimeError):
-            head.move("tilt", 45)
+            head.move("tilt", 60)
         self.bus.assert_not_called()
 
     def test_bounds(self):
         for args in [("pan", 55), ("pan", 125), ("pan", 91), ("motor", 90),
-                     ("tilt", 10), ("tilt", 50), ("tilt", 39), ("tilt", 90),
+                     ("tilt", 10), ("tilt", 65), ("tilt", 59), ("tilt", 90),
                      ("pan", 60.0), ("tilt", "45"), ("pan", True)]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 head.move(*args)
@@ -34,9 +35,9 @@ class HeadTests(unittest.TestCase):
 
     def test_all_targets_use_factory_channels(self):
         expected = []
-        with patch.object(head.time, "monotonic", side_effect=range(20)):
+        with patch.object(head.time, "monotonic", side_effect=count()):
             for axis, channel, targets in (("pan", 1, range(60, 121, 5)),
-                                           ("tilt", 2, range(15, 46, 5))):
+                                           ("tilt", 2, range(15, 61, 5))):
                 for angle in targets:
                     head.move(axis, angle)
                     expected.append(call(0x2B, 0x02, [channel, angle]))

@@ -43,7 +43,7 @@ absolute targets in 5° increments.
 | Axis | Servo | Allowed targets | Factory home |
 | --- | --- | --- | --- |
 | Pan | 1 | 60° through 120° | 90° |
-| Tilt | 2 | 15° through 45° | 25° |
+| Tilt | 2 | 15° through 60° | 25° |
 
 These limits leave room for larger test movements. Verify the direction and
 clearance on your own unit. The first move can be large. Repeating a target
@@ -63,7 +63,9 @@ The factory camservoInitFunction sets pan 90 then tilt 25. Physical level and
 left/right depend on mounting. To check tilt alone, start with a clear view
 of a fixed, textured background and adequate clearance. From the reference
 pose, `head_probe("tilt", 40)` requests a 15° change without sending a pan
-command. Inspect the result before requesting a return to 25°.
+command. Inspect the result before requesting a return to 25°. Check upper
+clearance and cable slack at 45° before trying higher targets. A request for
+60° after 45° increases the target by 15°. Actual travel is unmeasured.
 
 For a supervised test with the tunnel stopped and marker enabled, run
 `.venv/bin/python neck_test.py`. This prompts before homing and before each

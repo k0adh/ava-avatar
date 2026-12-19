@@ -11,7 +11,7 @@ CHANNELS = {"pan": 1, "tilt": 2}
 HOME = {"pan": 90, "tilt": 25}
 # These are supervised software limits, independent of the controller's travel.
 STEP = 5
-ANGLES = {"pan": range(60, 121, STEP), "tilt": range(15, 46, STEP)}
+ANGLES = {"pan": range(60, 121, STEP), "tilt": range(15, 61, STEP)}
 TARGETS = (
     f"Pan {ANGLES['pan'][0]} to {ANGLES['pan'][-1]} degrees, "
     f"tilt {ANGLES['tilt'][0]} to {ANGLES['tilt'][-1]} degrees, "

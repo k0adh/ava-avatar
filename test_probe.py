@@ -70,7 +70,7 @@ class Probe(unittest.TestCase):
 
     def test_invalid_target_never_captures_or_moves(self):
         with patch("server.capture") as capture, patch("server.move") as move:
-            for args in [("tilt", 60), ("pan", 45), ("pan", 119)]:
+            for args in [("tilt", 65), ("tilt", 61), ("pan", 45), ("pan", 119)]:
                 with self.assertRaises(ValueError):
                     server.head_probe(*args)
             capture.assert_not_called()
@@ -82,8 +82,22 @@ class Probe(unittest.TestCase):
              patch("head_control.enabled", return_value=False), \
              patch("head_control.write_servo") as write:
             with self.assertRaisesRegex(RuntimeError, "disabled"):
-                server.head_probe("tilt", 45)
+                server.head_probe("tilt", 60)
             write.assert_not_called()
+
+    def test_upper_tilt_probe_sends_one_tilt_only(self):
+        shifted = Image.new("L", self.frame.size)
+        shifted.paste(self.frame, (0, 19))
+        with patch("server.enabled", return_value=True), \
+             patch("head_control.enabled", return_value=True), \
+             patch("head_control.last_write", float("-inf")), \
+             patch("server.capture", side_effect=[jpeg(self.frame), jpeg(shifted)]), \
+             patch("server.time.sleep"), patch("head_control.write_servo") as write:
+            result = server.head_probe("tilt", 60)
+        write.assert_called_once_with(2, 60)
+        self.assertEqual(result["scene"], "shifted")
+        self.assertEqual(result["dy_90"], 19)
+        self.assertFalse(result["position_verified"])
 
     def test_key(self):
         mock = MagicMock()
