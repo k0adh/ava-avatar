@@ -103,8 +103,12 @@ class Probe(unittest.TestCase):
         mock = MagicMock()
         bus = mock.SMBus.return_value.__enter__.return_value
         bus.read_i2c_block_data.side_effect = [[0],[1]]+[[0]]*48
-        with patch.dict("sys.modules",{"smbus2":mock}), patch.object(head_control.time,"sleep"):
-            self.assertEqual(server.controller_key_test()["transitions"],2)
+        with patch.dict("sys.modules",{"smbus2":mock}), patch.object(head_control.time,"sleep"), \
+             patch.object(head_control, "mode", return_value="stay"):
+            result = server.controller_key_test()
+            self.assertEqual(result["transitions"],2)
+            self.assertTrue(result["head_enabled"])
+            self.assertEqual(result["head_mode"], "stay")
         bus.write_i2c_block_data.assert_not_called()
         bus.read_i2c_block_data.assert_called_with(0x2b,0x0d,1)
 

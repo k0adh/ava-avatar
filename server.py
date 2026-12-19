@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import StrictInt
-from head_control import Axis, TARGETS, move, enabled, validate, sample_key
+from head_control import Axis, DISABLED, TARGETS, move, enabled, validate, sample_key
 
 server = FastMCP("Ava Avatar")
 camera = Lock()
@@ -70,7 +70,7 @@ def head_probe(axis: Axis, angle: StrictInt) -> dict:
     validate(axis, angle)
     with hardware():
         if not enabled():
-            raise RuntimeError("Head disabled. Enable locally for five minutes.")
+            raise RuntimeError(DISABLED)
         from vision import decode, offset
         before = decode(capture())
         result = {"axis": axis, "target": angle, "position_verified": False}

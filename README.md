@@ -35,6 +35,34 @@ client may store the image. Tests mock the camera and do not verify live hardwar
 There is no background stream or public HTTP listener. The head and wheels
 have separate local controls. Both start disabled on a fresh install.
 
+## Keep the camera head enabled
+
+With the tunnel running and the head and cables clear, run this once in a
+second shell on the Pi.
+
+```sh
+cd ~/ava-avatar
+.venv/bin/python head_control.py stay
+```
+
+Expect `Head mode: stay`. This removes the five-minute timeout for pan and
+tilt. It does not move anything or change the wheel guard. Any authorized
+client can request head movement in this mode, including after SSH disconnects.
+The angle limits and one-second interval between commands still apply.
+
+* Check with `.venv/bin/python head_control.py status`. The existing
+  `controller_key_test()` also returns `head_mode` and `head_enabled`.
+* Run `.venv/bin/python head_control.py off` before handling the robot.
+  Removing `.head-enabled` has the same effect. This blocks future commands.
+  It cannot interrupt a move or release servo torque.
+* A Pi reboot invalidates stay mode. Starting `bash ~/ava-avatar/tunnel.sh`
+  clears the marker, as does leaving `neck_test.py` after a test. Stopping
+  the tunnel alone or starting `tunnel-client` directly leaves the marker
+  in place on the same boot.
+* For a five-minute session, run `.venv/bin/python head_control.py off`
+  followed by `touch .head-enabled`. Touching an existing stay marker
+  preserves its contents. Only the Pi can set the mode, never an MCP call.
+
 ## Camera head bench test
 
 The head uses I2C bus 1, address 0x2B, register 0x02 and a two-byte payload
@@ -81,9 +109,8 @@ buzzing before continuing. To request just the reference pose locally use
 Cut power if the mechanism strains. Wait for each movement to finish.
 Remove the marker with `rm -f .head-enabled` before restarting the tunnel.
 Refresh connector discovery to see camera_head(axis, angle). For a supervised
-remote test, touch the marker again. Any authorized caller can request motion
-for five minutes from its modification time. Removing the marker blocks future
-commands. Expiry does not release servo torque or interrupt an existing move.
+remote test, create the empty marker again. Any authorized caller can request
+motion for five minutes from its modification time in timed mode.
 The one-second rate limit is per server process. Avoid concurrent local and
 remote control. Keep client confirmation enabled.
 
@@ -164,7 +191,7 @@ an interrupted command.
 
 Only the local foreground program arms the wheels. MCP communicates with
 it over a same-user Linux Unix socket. End the session before staging or
-installing an update. The head uses its own five-minute enablement window.
+installing an update. Head permission is independent of the wheel guard.
 Tests use simulated motors and isolated sockets.
 
 ### Detach the SSH window while supervising
