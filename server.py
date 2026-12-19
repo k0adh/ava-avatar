@@ -1,10 +1,12 @@
-"""On-demand Yahboom webcam adapter for MCP over stdio."""
+"""On-demand Yahboom camera and supervised motion over MCP stdio."""
 import time
 import subprocess
+import drive
 import updater
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
+from contextlib import contextmanager
 
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import StrictInt
@@ -14,15 +16,22 @@ server = FastMCP("Ava Avatar")
 camera = Lock()
 
 
+@contextmanager
+def hardware():
+    # Never wait on a thread lock from the asyncio loop while a step is pending.
+    if not camera.acquire(blocking=False):
+        raise RuntimeError("Camera or controller busy. No new command sent.")
+    try:
+        yield
+    finally:
+        camera.release()
+
+
 @server.tool()
 def camera_snapshot() -> Image:
     """Capture and share one JPEG from the robot's USB camera on request."""
-    if not camera.acquire(blocking=False):
-        raise RuntimeError("A snapshot is already in progress.")
-    try:
+    with hardware():
         return Image(data=capture(), format="jpeg")
-    finally:
-        camera.release()
 
 
 def capture():
@@ -49,7 +58,7 @@ def capture():
 @server.tool()
 def controller_key_test() -> dict:
     """Sample KEY1 for five seconds. Press and release during the test. No motion."""
-    with camera:
+    with hardware():
         return sample_key()
 
 
@@ -59,7 +68,7 @@ def controller_key_test() -> dict:
 ))
 def head_probe(axis: Axis, angle: StrictInt) -> dict:
     validate(axis, angle)
-    with camera:
+    with hardware():
         if not enabled():
             raise RuntimeError("Head disabled. Enable locally for five minutes.")
         from vision import decode, offset
@@ -83,8 +92,30 @@ def head_probe(axis: Axis, angle: StrictInt) -> dict:
     " Requires local enablement. No photo is taken. No position feedback."
 ))
 def camera_head(axis: Axis, angle: StrictInt) -> str:
-    with camera:
+    with hardware():
         return move(axis, angle)
+
+
+@server.tool()
+async def drive_status() -> dict:
+    """Check the Pi's local wheel guard. Get a short-lived step_id if ready. No motion."""
+    return await drive.request("status")
+
+
+@server.tool()
+async def drive_step(direction: drive.Direction, step_id: str) -> dict:
+    """Physically run one low-power 180 ms wheel pulse using a fresh drive_status ID.
+    Bench requires raised wheels and forward only. Floor requires a clear, supervised
+    path. Never retry an uncertain result. Wheel motion and stop are unverified.
+    """
+    with hardware():
+        return await drive.request("step", direction=direction, step_id=step_id)
+
+
+@server.tool()
+async def drive_stop() -> dict:
+    """Disarm and request zero on all four motors. No step ID required. Check wheels locally."""
+    return await drive.request("stop")
 
 
 try:

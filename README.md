@@ -1,6 +1,6 @@
 # Ava Avatar
 
-A Raspberry Pi 5 camera interface for a four-wheel Yahboom robot running Debian 12 ARM64. The Microdia USB webcam has produced a manual first-light photograph. A live MCP snapshot also succeeded through the dedicated tunnel.
+A Raspberry Pi 5 camera and supervised motion interface for a four-wheel Yahboom Raspbot V2 running Debian 12 ARM64. The Microdia USB webcam has produced a manual first-light photograph. A live MCP snapshot also succeeded through the dedicated tunnel.
 
 ## Install on the Pi
 
@@ -27,12 +27,13 @@ Expect image/jpeg. If the camera is busy, identify the owner with
 Configure a separate trusted MCP stdio client or tunnel profile with the absolute
 path to .venv/bin/python as its command and the absolute path to server.py as its
 only argument. Keep credentials outside this checkout. Only grant access to clients
-you trust to request photographs. Require confirmation in the client before capture.
+you trust to request photographs and motion. Keep client confirmation enabled.
 
 `camera_snapshot()` skips ten warm-up frames and returns one
 1280×720 JPEG per call. The server uses a private temporary JPEG in /dev/shm and removes it after capture. The receiving
 client may store the image. Tests mock the camera and do not verify live hardware.
-There is no background stream, wheel control or public HTTP listener.
+There is no background stream or public HTTP listener. The head and wheels
+have separate local controls. Both start disabled on a fresh install.
 
 ## Camera head bench test
 
@@ -84,7 +85,57 @@ remote test, touch the marker again. Any authorized caller can request motion
 for five minutes from its modification time. Removing the marker blocks future
 commands. Expiry does not release servo torque or interrupt an existing move.
 The one-second rate limit is per server process. Avoid concurrent local and
-remote control. Keep client confirmation enabled. No wheels are exposed.
+remote control. Keep client confirmation enabled.
+
+## First wheel test
+
+Support the chassis securely with **all four wheels off the ground**. Keep
+hands, hair and cables clear. Stay with the robot and keep the motor power
+switch within reach. Cut power immediately if a wheel keeps turning.
+
+Leave the tunnel running. In a second SSH terminal on the Pi, use the same
+account as the tunnel. Stop other controllers first. The guard checks for
+the factory `raspbot.pyc` process at startup. On the stock image, if that
+app has restarted, close it with `sh ~/project_demo/raspbot/killprocess.sh`.
+
+```sh
+cd ~/ava-avatar
+.venv/bin/python drive.py bench
+```
+
+This opens a 90-second window for **one forward pulse**. Starting the guard
+sends zeros only. Leave it in the foreground. The head marker is independent.
+
+1. Call `drive_status()`. A ready guard returns its mode, allowed directions,
+   pulse length, power and a single-use `step_id` valid for up to 20 seconds.
+2. With the operator watching, call `drive_step("forward", step_id)` once.
+   Check the direction of each wheel and verify that all four stop. The
+   bench guard exits after that pulse. A successful write cannot confirm
+   physical movement or braking. Never replay a timed-out command.
+3. To disarm early, press Ctrl+C in the guard terminal or hold KEY1 on the
+   board. `drive_stop()` and `.venv/bin/python drive.py stop` request zeros
+   even without a step ID or a running guard. Check the wheels in person.
+
+The Pi controls the pulse independently of the tunnel. It uses a 180 ms
+software timer and power 50 out of 255. It polls KEY1 and attempts two
+rounds of zero writes on all channels when stopping. This follows the
+installed Raspbot driver on I²C bus 1 at 0x2B, register 0x01, with payload
+`[motor ID 0–3, direction bit, power]`. A stalled Pi, blocked bus or failed
+controller can defeat software stops. Keep a physical power cutoff available.
+
+## Supervised floor mode
+
+After the bench test, `.venv/bin/python drive.py floor` permits up to three
+individual pulses in 90 seconds, at least two seconds apart. Each needs a
+fresh ID. Check `reverse`, `turn_left` and `turn_right` with the wheels still
+raised before using them on the floor. Disarm before picking up or putting
+down the robot. Arm again only on a flat, clear patch away from stairs,
+feet, pets and cables. Inspect the path before every pulse. The camera takes
+snapshots and there is no automatic obstacle detection.
+
+Only the local foreground program arms the wheels. MCP communicates with
+it over a same-user Linux Unix socket. Finish the session before updating.
+Tests use simulated motors and isolated sockets.
 
 ## Updating the Pi over MCP
 

@@ -9,7 +9,13 @@ import head_control
 class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery(self):
         tools = await server.server.list_tools()
-        self.assertCountEqual([t.name for t in tools], ["head_probe", "controller_key_test", "camera_snapshot", "camera_head", "stage_update", "update_status"])
+        self.assertCountEqual([t.name for t in tools], [
+            "head_probe", "controller_key_test", "camera_snapshot", "camera_head",
+            "stage_update", "update_status", "drive_status", "drive_step", "drive_stop"])
+        step = next(t for t in tools if t.name == "drive_step")
+        self.assertCountEqual(step.inputSchema["properties"], ["direction", "step_id"])
+        self.assertCountEqual(step.inputSchema["properties"]["direction"]["enum"],
+                              ["forward", "reverse", "turn_left", "turn_right"])
         for t in tools:
             if t.name in ("camera_head", "head_probe"):
                 self.assertIn(head_control.TARGETS, t.description)
