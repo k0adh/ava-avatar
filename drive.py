@@ -54,9 +54,17 @@ def key_pressed(bus):
     return bus.read_i2c_block_data(ADDRESS, 0x0D, 1) != [0]
 
 
+def foreground():
+    """The supervising terminal must still own this process group."""
+    try:
+        return sys.stdin.isatty() and os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+    except (OSError, ValueError):
+        return False
+
+
 def check_operator():
     """Only arm in a foreground terminal, with the factory controller stopped."""
-    if not sys.stdin.isatty() or os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():
+    if not foreground():
         raise RuntimeError("Start the guard in a foreground terminal on the Pi.")
     factory = subprocess.run(["pgrep", "-f", r"(^|[ /])raspbot[.]pyc( |$)"],
                              capture_output=True, timeout=2)
@@ -65,40 +73,48 @@ def check_operator():
 
 
 class Guard:
-    """Run on the Pi independently of MCP. No queued moves or auto-renewal."""
+    """Run on the Pi independently of MCP. No queued moves or automatic restarts."""
 
-    def __init__(self, bus, mode):
+    def __init__(self, bus, mode, *, stay=False):
         if mode not in ("bench", "floor"):
             raise ValueError("Unknown drive mode")
+        if stay and mode != "floor":
+            raise ValueError("--stay is only available in floor mode")
         self.bus = bus
         self.mode = mode
         self.directions = ("forward",) if mode == "bench" else tuple(SIGNS)
-        self.remaining = 1 if mode == "bench" else 3
-        self.expires = time.monotonic() + ARM_SECONDS
+        self.stay = stay
+        self.remaining = None if stay else (1 if mode == "bench" else 3)
+        self.expires = float("inf") if stay else time.monotonic() + ARM_SECONDS
         self.done = asyncio.Event()
         self.busy = False
         self.ready_at = 0.0
         self.ticket = None
         self.valid_until = 0.0
 
+    def active(self):
+        if time.monotonic() >= self.expires or (self.stay and not foreground()):
+            self.done.set()
+        return not self.done.is_set()
+
     def status(self):
-        now = time.monotonic()
-        if self.done.is_set() or now >= self.expires:
+        if not self.active():
             return {"state": "off"}
+        now = time.monotonic()
         if self.busy or now < self.ready_at:
             return {"state": "moving" if self.busy else "cooldown"}
         if not self.ticket or now >= self.valid_until:
             self.ticket = "step-" + secrets.token_hex(8)
             self.valid_until = min(self.expires, now + TICKET_SECONDS)
         return {"state": "ready", "mode": self.mode, "directions": self.directions,
-                "steps_left": self.remaining, "step_id": self.ticket,
+                "persistent": self.stay, "steps_left": self.remaining, "step_id": self.ticket,
                 "valid_for_s": round(self.valid_until - now, 2), "pulse_ms": PULSE_MS,
                 "power": POWER}
 
     async def step(self, direction, ticket, reader, *, sent_at=None):
         now = time.monotonic()
-        if (self.done.is_set() or self.busy or now < self.ready_at
-                or self.remaining <= 0 or direction not in self.directions
+        if (not self.active() or self.busy or now < self.ready_at
+                or self.remaining == 0 or direction not in self.directions
                 or not self.ticket or ticket != self.ticket
                 or (sent_at is not None and not 0 <= now - sent_at < 0.25)
                 or now + PULSE_MS / 1000 >= min(self.valid_until, self.expires)):
@@ -107,7 +123,8 @@ class Guard:
         # Claim before yielding. Delayed requests cannot trigger another pulse.
         self.busy = True
         self.ticket = None
-        self.remaining -= 1
+        if self.remaining is not None:
+            self.remaining -= 1
         complete = False
         started = 0
         try:
@@ -115,7 +132,7 @@ class Guard:
             # The budget includes the initial stop and KEY1 checks. A slow bus
             # must not cause a delayed start after the client gives up.
             deadline = now + PULSE_MS / 1000
-            while not self.done.is_set():
+            while self.active():
                 if reader.at_eof() or reader.exception() or key_pressed(self.bus):
                     break
                 if time.monotonic() >= deadline:
@@ -126,7 +143,7 @@ class Guard:
                 else:
                     await asyncio.sleep(min(0.01, deadline - time.monotonic()))
                     if time.monotonic() >= deadline:
-                        complete = not self.done.is_set()
+                        complete = self.active()
                         break
         finally:
             # No network, camera, or subsequent MCP call in the stopping path.
@@ -138,7 +155,7 @@ class Guard:
             finally:
                 self.busy = False
                 self.ready_at = time.monotonic() + COOLDOWN
-                if not complete or not self.remaining:
+                if not complete or self.remaining == 0:
                     self.done.set()
         return {"state": "completed" if complete else "interrupted", "direction": direction,
                 "nonzero_writes": started, "stop_writes": "sent", "motion_verified": False}
@@ -181,9 +198,10 @@ class Guard:
             if key_pressed(self.bus):
                 raise RuntimeError("KEY1 pressed or unreadable. Drive disabled.")
             async with await asyncio.start_unix_server(self.handle, SOCKET, limit=512):
-                print(f"Ready for {self.mode} mode for {ARM_SECONDS}s. Ctrl+C to stop.",
+                duration = "until stopped" if self.stay else f"for {ARM_SECONDS}s"
+                print(f"Ready for {self.mode} mode {duration}. Ctrl+C or KEY1 to stop.",
                       file=sys.stderr, flush=True)
-                while not self.done.is_set() and time.monotonic() < self.expires:
+                while self.active():
                     if not self.busy and key_pressed(self.bus):
                         break
                     await asyncio.sleep(0.05)
@@ -238,15 +256,19 @@ def emergency_stop():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bench", "floor", "stop"))
-    mode = parser.parse_args().mode
-    if mode == "stop":
+    parser.add_argument("--stay", action="store_true",
+                        help="Keep supervised floor mode armed until stopped. Each pulse is 180 ms.")
+    args = parser.parse_args()
+    if args.stay and args.mode != "floor":
+        parser.error("--stay requires floor mode")
+    if args.mode == "stop":
         print(asyncio.run(request("stop")))
         return
     check_operator()
     from smbus2 import SMBus
     # Exclude software changes and other sessions while this guard owns the motors.
     with updater.exclusive(), SMBus(1) as bus:
-        asyncio.run(Guard(bus, mode).serve())
+        asyncio.run(Guard(bus, args.mode, stay=args.stay).serve())
 
 
 if __name__ == "__main__":

@@ -126,15 +126,38 @@ controller can defeat software stops. Keep a physical power cutoff available.
 ## Supervised floor mode
 
 After the bench test, `.venv/bin/python drive.py floor` permits up to three
-individual pulses in 90 seconds, at least two seconds apart. Each needs a
-fresh ID. Check `reverse`, `turn_left` and `turn_right` with the wheels still
-raised before using them on the floor. Disarm before picking up or putting
-down the robot. Arm again only on a flat, clear patch away from stairs,
-feet, pets and cables. Inspect the path before every pulse. The camera takes
-snapshots and there is no automatic obstacle detection.
+pulses in 90 seconds. Use this short session to check `reverse`, `turn_left`
+and `turn_right` with the wheels still raised. Disarm before moving the robot
+onto a flat, clear patch away from stairs, feet, pets and cables.
+
+For a longer session, leave the tunnel running and use a second terminal
+on the Pi. Run this once and keep the terminal in the foreground.
+
+```sh
+cd ~/ava-avatar
+.venv/bin/python drive.py floor --stay
+```
+
+**Stay with the robot while armed.** The terminal prints
+`Ready for floor mode until stopped.` There is no session timeout or move
+count limit. A ready `drive_status()` reports `persistent: true` and
+`steps_left: null`. Any authorized client can request individual moves during
+this session. The robot stays still between requests. Each move needs a
+new single-use ID, valid for up to 20 seconds. The Pi still uses a 180 ms
+timer at power 50/255, followed by zero commands and a two-second cooldown.
+Inspect the path before every pulse. The camera takes snapshots and there
+is no automatic obstacle detection.
+
+Press **Ctrl+C** in the guard terminal, hold **KEY1**, or call `drive_stop()`
+to end the session. Verify all wheels have stopped before leaving. The
+guard also disarms on terminal hangup, loss of foreground control, a failed
+controller read or an interrupted pulse. Losing the chat or tunnel alone
+can leave an idle guard armed. Restarting the Pi always starts disarmed.
+Keep motor power within reach in case a software stop fails.
 
 Only the local foreground program arms the wheels. MCP communicates with
-it over a same-user Linux Unix socket. Finish the session before updating.
+it over a same-user Linux Unix socket. End the session before staging or
+installing an update. The head uses its own five-minute enablement window.
 Tests use simulated motors and isolated sockets.
 
 ## Updating the Pi over MCP

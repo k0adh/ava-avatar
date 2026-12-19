@@ -1,7 +1,9 @@
 """All wheel tests use fake I2C and isolated sockets. Never contact the live guard."""
 import asyncio
 from contextlib import asynccontextmanager
+import json
 import os
+import signal
 import socket
 import time
 import unittest
@@ -157,6 +159,74 @@ class WheelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.guard.status()["state"], "off")
         self.assertEqual(len(self.bus.starts()), 12)
 
+    async def test_stay_has_no_session_budget_but_tickets_still_expire(self):
+        self.enterContext(patch("drive.foreground", return_value=True))
+        elapsed = 0
+        clock = self.enterContext(patch.object(drive, "time"))
+        clock.monotonic.side_effect = lambda: time.monotonic() + elapsed
+        self.guard = drive.Guard(self.bus, "floor", stay=True)
+        stale = self.guard.status()["step_id"]
+        elapsed += 3600
+        refused = await self.guard.step("forward", stale, self.reader)
+        self.assertFalse(refused["motion_sent"])
+        self.assertFalse(self.bus.writes)
+        for direction in ("forward", "turn_left", "reverse", "turn_right"):
+            ready = self.guard.status()
+            json.dumps(ready, allow_nan=False)
+            self.assertTrue(ready["persistent"])
+            self.assertIsNone(ready["steps_left"])
+            self.assertLessEqual(ready["valid_for_s"], 20)
+            ticket = ready["step_id"]
+            result = await self.guard.step(direction, ticket, self.reader)
+            self.assertEqual(result["state"], "completed")
+            self.stopped()
+            self.assertEqual(self.guard.status()["state"], "cooldown")
+            elapsed += drive.COOLDOWN + 1
+            self.assertNotEqual(self.guard.status()["step_id"], ticket)
+            self.assertFalse((await self.guard.step(direction, ticket, self.reader))["motion_sent"])
+        self.assertEqual(len(self.bus.starts()), 16)
+        self.assertEqual(self.guard.status()["state"], "ready")
+
+    async def test_stay_only_valid_for_floor(self):
+        with self.assertRaises(ValueError):
+            drive.Guard(self.bus, "bench", stay=True)
+        self.assertFalse(self.guard.status()["persistent"])
+        self.assertFalse(drive.Guard(self.bus, "floor").status()["persistent"])
+
+    async def test_stay_losing_terminal_disarms_even_with_unused_ticket(self):
+        foreground = self.enterContext(patch("drive.foreground", return_value=True))
+        self.guard = drive.Guard(self.bus, "floor", stay=True)
+        ticket = self.guard.status()["step_id"]
+        foreground.return_value = False
+        self.assertFalse((await self.guard.step("forward", ticket, self.reader))["motion_sent"])
+        foreground.return_value = True
+        self.assertEqual(self.guard.status()["state"], "off")
+        self.assertFalse(self.bus.starts())
+
+    async def test_stay_interrupts_and_disarms_on_fault(self):
+        for reason in ("terminal", "key", "disconnect", "bus"):
+            with self.subTest(reason=reason), patch("drive.foreground", return_value=True) as fg:
+                self.bus = Bus()
+                self.reader = asyncio.StreamReader()
+                self.guard = drive.Guard(self.bus, "floor", stay=True)
+                task = asyncio.create_task(self.step())
+                await asyncio.wait_for(self.bus.first_speed.wait(), 1)
+                if reason == "terminal":
+                    fg.return_value = False
+                elif reason == "key":
+                    self.bus.key = [1]
+                elif reason == "disconnect":
+                    self.reader.feed_eof()
+                else:
+                    self.bus.key = OSError("simulated key read failure")
+                if reason == "bus":
+                    with self.assertRaises(OSError):
+                        await task
+                else:
+                    self.assertEqual((await task)["state"], "interrupted")
+                self.assertTrue(self.guard.done.is_set())
+                self.stopped()
+
     async def test_preflight_key_inhibits(self):
         for key in ([1], [], [2]):
             self.guard = drive.Guard(self.bus, "bench")
@@ -226,7 +296,8 @@ class WheelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bus.starts())
         self.stopped()
 
-    async def test_foreground_guard_and_tool_round_trip(self):
+    @asynccontextmanager
+    async def running_guard(self):
         # Exercise the real serve loop with isolated streams, even on restricted CI.
         active = asyncio.Event()
         start_server = asyncio.start_unix_server
@@ -242,10 +313,37 @@ class WheelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(path, drive.SOCKET)
             return bound(handler)
 
-        with patch.object(asyncio.get_running_loop(), "add_signal_handler"), \
+        with patch.object(asyncio.get_running_loop(), "add_signal_handler") as add_signal, \
                 patch("asyncio.start_unix_server", bind):
             task = asyncio.create_task(self.guard.serve())
-            await asyncio.wait_for(active.wait(), 1)
+            try:
+                await asyncio.wait_for(active.wait(), 1)
+                yield task, dict(call.args for call in add_signal.call_args_list)
+            finally:
+                self.guard.done.set()
+                await asyncio.wait_for(task, 1)
+
+    async def test_stay_disarms_on_signal_key_or_stop_while_idle(self):
+        self.enterContext(patch("drive.foreground", return_value=True))
+        for reason in (signal.SIGINT, signal.SIGHUP, signal.SIGTSTP, "KEY1", "stop"):
+            with self.subTest(reason=reason):
+                self.bus = Bus()
+                self.guard = drive.Guard(self.bus, "floor", stay=True)
+                async with self.running_guard() as (task, signals):
+                    self.assertTrue((await server.drive_status())["persistent"])
+                    if reason == "KEY1":
+                        self.bus.key = [1]
+                    elif reason == "stop":
+                        self.assertEqual((await server.drive_stop())["state"], "off")
+                    else:
+                        signals[reason]()
+                    await asyncio.wait_for(task, 1)
+                self.assertFalse(self.bus.starts())
+                self.stopped()
+        self.backup.assert_not_called()
+
+    async def test_foreground_guard_and_tool_round_trip(self):
+        async with self.running_guard() as (task, _):
             ticket = (await server.drive_status())["step_id"]
             result = await server.drive_step("forward", ticket)
             self.assertEqual(result["state"], "completed")
