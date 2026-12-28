@@ -10,6 +10,10 @@ import head_control as head
 import updater
 
 
+class InvalidEcho(RuntimeError):
+    """One unusable reading. Only stationary diagnostics may continue."""
+
+
 def distance(bus):
     def byte(reg):
         value, = bus.read_i2c_block_data(drive.ADDRESS, reg, 1)
@@ -18,9 +22,9 @@ def distance(bus):
     mm = high * 256 + byte(0x1A)
     end_high = byte(0x1B)
     if high != end_high:
-        raise RuntimeError(f"Ultrasonic high byte changed during read: {high} to {end_high}")
+        raise InvalidEcho(f"Ultrasonic high byte changed during read: {high} to {end_high}")
     if not 30 <= mm <= 3500:
-        raise RuntimeError(f"Ultrasonic reading outside 30–3500 mm: {mm} mm")
+        raise InvalidEcho(f"Ultrasonic reading outside 30–3500 mm: {mm} mm")
     return mm
 
 
@@ -64,12 +68,17 @@ class Scout(drive.Guard):
             pass
         self.check()
 
-    async def sample(self):
+    async def sample(self, *, diagnostic=False):
         readings = []
         for _ in range(3):
             await self.pause(.12)
             started = time.monotonic()
-            readings.append(distance(self.bus))
+            try:
+                readings.append(distance(self.bus))
+            except InvalidEcho as exc:
+                if not diagnostic:
+                    raise
+                readings.append(f"INVALID: {exc}")
             if time.monotonic() - started > .05:
                 raise RuntimeError("Slow sonar read")
         print("Front (mm)", readings, flush=True)
@@ -95,7 +104,7 @@ class Scout(drive.Guard):
             await self.pause(1.0)  # Match the on-device sonar bench check.
             if mode == "range":
                 for _ in range(15):
-                    await self.sample()
+                    await self.sample(diagnostic=True)
                 return
             # Require a changing, plausible response before permitting movement.
             for label, low, high in (("near", 200, 400), ("far", 1000, 3000)):

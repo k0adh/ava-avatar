@@ -122,6 +122,37 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bus.switch, [1, 0])
         self.assertFalse(any(x[2] for x in self.bus.writes))
 
+    async def test_range_recovers_after_4658(self):
+        self.g.pause = AsyncMock()
+        sequence = iter([153, 4658, 221] + [1200] * 42)
+        def sample(bus):
+            bus.mm = next(sequence)
+            return original(bus)
+        original = scout.distance
+        with patch.object(scout, "distance", side_effect=sample) as sensor, patch("builtins.print") as out:
+            await self.g.run("range", None, None)
+        self.assertEqual(sensor.call_count, 45)
+        out.assert_any_call("Front (mm)", [153, "INVALID: Ultrasonic reading outside 30–3500 mm: 4658 mm", 221], flush=True)
+        out.assert_any_call("Front (mm)", [1200]*3, flush=True)
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+        self.assertEqual(self.bus.switch, [1, 0])
+
+    async def test_range_does_not_hide_bus_faults(self):
+        self.g.pause = AsyncMock()
+        with patch.object(scout, "distance", side_effect=OSError("bus fault")):
+            with self.assertRaises(ExceptionGroup) as error:
+                await self.g.run("range", None, None)
+        self.assertIsInstance(error.exception.exceptions[0], OSError)
+        self.assertEqual(self.bus.switch, [1, 0])
+
+    async def test_survey_rejects_4658(self):
+        self.g.pause = AsyncMock()
+        self.bus.mm = 4658
+        with self.assertRaises(ExceptionGroup) as error:
+            await self.g.run("survey", None, None)
+        self.assertIsInstance(error.exception.exceptions[0], scout.InvalidEcho)
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
     def test_torn_range(self):
         self.bus.read_i2c_block_data = Mock(side_effect=[[0], [238], [1]])
         with self.assertRaisesRegex(RuntimeError, "high byte changed"):
