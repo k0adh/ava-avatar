@@ -41,7 +41,7 @@ class Scout(drive.Guard):
     def active(self):
         # Guard.serve first polls active after binding the stop socket.
         self.listening.set()
-        if not drive.foreground() or (not self.busy and not head.enabled()):
+        if not drive.foreground():
             self.done.set()
         return super().active()
 
@@ -78,7 +78,7 @@ class Scout(drive.Guard):
     async def sweep(self, folder, index, capture):
         for angle in (70, 110, 90):
             self.check()
-            head.move("pan", angle)
+            head._move("pan", angle, self.active)
             await self.pause(1.05)
             frame = await asyncio.to_thread(capture)
             self.check()
@@ -142,8 +142,6 @@ def main():
     parser.add_argument("mode", choices=("range", "scan", "survey"))
     args = parser.parse_args()
     drive.check_operator()
-    if not head.enabled():
-        parser.error(head.DISABLED)
     from smbus2 import SMBus
     from server import capture
     with updater.exclusive(), SMBus(1) as bus:

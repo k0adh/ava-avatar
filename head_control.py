@@ -89,10 +89,15 @@ def sample_key():
 
 
 def move(axis: Axis, angle: int) -> str:
+    return _move(axis, angle, enabled)
+
+
+def _move(axis: Axis, angle: int, permitted) -> str:
+    """Share servo limits across remote commands and foreground Scout runs."""
     global last_write
     validate(axis, angle)
     with lock:
-        if not enabled():
+        if not permitted():
             raise RuntimeError(DISABLED)
         now = time.monotonic()
         if now - last_write < 1:

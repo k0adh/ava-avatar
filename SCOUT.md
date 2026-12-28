@@ -10,8 +10,9 @@ Ctrl+C or KEY1 requests a stop. Cut power if motion continues.
 From the Pi repository root, start with wheels securely raised and head clear.
 Run each command separately and check the result before continuing.
 
-1. Enable the head for five minutes with `touch .head-enabled` after checking
-   that the marker was absent. Even range mode requires enablement.
+1. Local Scout commands require no head marker. Starting scan or survey in
+   the foreground authorizes its camera sweep only for that run. Use Ctrl+C
+   or KEY1 to stop. Removing the remote marker does not stop a local survey.
 2. `.venv/bin/python scout.py range` samples the front sensor without driving.
    Check mm readings against measured distances. The code assumes I2C 0x2B,
    switch 0x07 and low/high 0x1A/0x1B. Confirm the board matches.
@@ -24,7 +25,6 @@ Run each command separately and check the result before continuing.
    Check direction, KEY1 stop and wheel halt with wheels raised before floor
    use. Disarm and cut power before repositioning. Repeat only in a verified
    clear space with enough room for all three pulses in any allowed direction.
-5. Remove the marker with `rm -f .head-enabled` when finished.
 
 A survey ends within the guard's 90-second motion window. Each cycle captures
 three views and samples forward range three times before a single 180 ms
