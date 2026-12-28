@@ -16,12 +16,13 @@ class Bus:
         self.mm = 1200
 
     def write_i2c_block_data(self, addr, reg, payload):
+        assert addr == 0x2B
+        if reg == 7:
+            assert payload in ([1], [0])
+            self.switch.append(payload[0])
+            return
         assert reg == 1
         self.writes.append(payload)
-
-    def write_byte_data(self, addr, reg, value):
-        assert reg == 7
-        self.switch.append(value)
 
     def read_i2c_block_data(self, addr, reg, n):
         return [{13: self.key, 26: self.mm & 255, 27: self.mm >> 8}[reg]]
@@ -101,3 +102,27 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertTrue(all(x[2] == 0 for x in self.bus.writes[-8:]))
         self.assertEqual(self.g.remaining, 2)
+
+    async def test_range_startup(self):
+        self.bus.mm = 238
+        self.g.pause = AsyncMock()
+        with patch("builtins.print") as output:
+            await self.g.run("range", None, None)
+        self.assertEqual(self.g.pause.await_args_list[0].args, (1.0,))
+        output.assert_any_call("Front (mm)", [238]*3, flush=True)
+        self.assertEqual(self.bus.switch, [1, 0])
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
+    async def test_bad_range_aborts_survey(self):
+        self.bus.mm = 0
+        self.g.pause = AsyncMock()
+        with self.assertRaises(ExceptionGroup) as error:
+            await self.g.run("survey", None, None)
+        self.assertIn("outside", str(error.exception.exceptions[0]))
+        self.assertEqual(self.bus.switch, [1, 0])
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
+    def test_torn_range(self):
+        self.bus.read_i2c_block_data = Mock(side_effect=[[0], [238], [1]])
+        with self.assertRaisesRegex(RuntimeError, "high byte changed"):
+            scout.distance(self.bus)
