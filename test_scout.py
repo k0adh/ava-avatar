@@ -36,8 +36,8 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                                       new=AsyncMock(return_value=MagicMock())))
         self.enterContext(patch.object(drive, "SOCKET", "\0test-" + uuid.uuid4().hex))
         self.enterContext(patch.object(drive, "foreground", return_value=True))
-        self.enterContext(patch.object(scout.head, "enabled", return_value=True))
-        self.pan = self.enterContext(patch.object(scout.head, "move"))
+        self.enterContext(patch.object(scout.head, "enabled", return_value=False))
+        self.pan = self.enterContext(patch.object(scout.head, "_move"))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_range(self):
@@ -126,3 +126,20 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.bus.read_i2c_block_data = Mock(side_effect=[[0], [238], [1]])
         with self.assertRaisesRegex(RuntimeError, "high byte changed"):
             scout.distance(self.bus)
+
+
+class LocalHeadTests(unittest.TestCase):
+    def test_local_permission_does_not_enable_remote(self):
+        with patch.object(scout.head, "enabled", return_value=False), \
+             patch.object(scout.head, "last_write", float("-inf")), \
+             patch.object(scout.head, "write_servo") as servo:
+            with self.assertRaises(ValueError):
+                scout.head._move("pan", 180, lambda: True)
+            with self.assertRaises(RuntimeError):
+                scout.head._move("pan", 70, lambda: False)
+            scout.head._move("pan", 70, lambda: True)
+            with self.assertRaisesRegex(RuntimeError, "Wait one second"):
+                scout.head._move("pan", 90, lambda: True)
+            with self.assertRaisesRegex(RuntimeError, "Head disabled"):
+                scout.head.move("pan", 90)
+            servo.assert_called_once_with(1, 70)
