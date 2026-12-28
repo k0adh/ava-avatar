@@ -16,8 +16,11 @@ def distance(bus):
         return value
     high = byte(0x1B)
     mm = high * 256 + byte(0x1A)
-    if high != byte(0x1B) or not 30 <= mm <= 3500:
-        raise RuntimeError("Invalid or torn ultrasonic reading")
+    end_high = byte(0x1B)
+    if high != end_high:
+        raise RuntimeError(f"Ultrasonic high byte changed during read: {high} to {end_high}")
+    if not 30 <= mm <= 3500:
+        raise RuntimeError(f"Ultrasonic reading outside 30–3500 mm: {mm} mm")
     return mm
 
 
@@ -87,8 +90,9 @@ class Scout(drive.Guard):
         if mode == "scan":
             await self.sweep(folder, 0, capture)
             return
-        self.bus.write_byte_data(drive.ADDRESS, 0x07, 1)
         try:
+            self.bus.write_i2c_block_data(drive.ADDRESS, 0x07, [1])
+            await self.pause(1.0)  # Match the on-device sonar bench check.
             if mode == "range":
                 for _ in range(15):
                     await self.sample()
@@ -122,7 +126,7 @@ class Scout(drive.Guard):
                     await self.pause(drive.COOLDOWN)
         finally:
             drive.stop_all(self.bus)
-            self.bus.write_byte_data(drive.ADDRESS, 0x07, 0)
+            self.bus.write_i2c_block_data(drive.ADDRESS, 0x07, [0])
 
     async def run(self, mode, folder, capture):
         async with asyncio.TaskGroup() as group:
