@@ -1,0 +1,103 @@
+import asyncio
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, AsyncMock, Mock, MagicMock
+import uuid
+import scout
+import drive
+
+
+class Bus:
+    key = 0
+    def __init__(self):
+        self.writes = []
+        self.switch = []
+        self.mm = 1200
+
+    def write_i2c_block_data(self, addr, reg, payload):
+        assert reg == 1
+        self.writes.append(payload)
+
+    def write_byte_data(self, addr, reg, value):
+        assert reg == 7
+        self.switch.append(value)
+
+    def read_i2c_block_data(self, addr, reg, n):
+        return [{13: self.key, 26: self.mm & 255, 27: self.mm >> 8}[reg]]
+
+
+class Tests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.bus = Bus()
+        self.g = scout.Scout(self.bus)
+        self.enterContext(patch.object(asyncio, "start_unix_server",
+                                      new=AsyncMock(return_value=MagicMock())))
+        self.enterContext(patch.object(drive, "SOCKET", "\0test-" + uuid.uuid4().hex))
+        self.enterContext(patch.object(drive, "foreground", return_value=True))
+        self.enterContext(patch.object(scout.head, "enabled", return_value=True))
+        self.pan = self.enterContext(patch.object(scout.head, "move"))
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_range(self):
+        self.assertEqual(scout.distance(self.bus), 1200)
+        for mm in (0, 65535):
+            self.bus.mm = mm
+            with self.assertRaises(RuntimeError):
+                scout.distance(self.bus)
+        with self.assertRaises(RuntimeError):
+            scout.choose([600, 700, 600])
+
+    async def simulate(self, gaps):
+        readings = iter([300, 1200] + gaps)
+        async def quick(seconds):
+            await asyncio.sleep(0)
+            self.g.check()
+        async def sample():
+            return [next(readings)] * 3
+        self.g.pause = quick
+        self.g.sample = sample
+        with patch.object(drive, "COOLDOWN", 0):
+            await self.g.run("survey", self.folder, lambda: b"test")
+
+    async def test_limit(self):
+        await self.simulate([1200, 700, 1100])
+        self.assertEqual(len(list(self.folder.iterdir())), 9)
+        self.assertEqual([v[2] for v in self.bus.writes if v[2]], [50]*12)
+        self.assertEqual(self.bus.switch, [1, 0])
+        self.assertTrue(all(x[2] == 0 for x in self.bus.writes[-8:]))
+        self.assertEqual(scout.choose([700]*3), "turn_right")
+
+    async def test_block(self):
+        await self.simulate([450])
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
+    async def test_key(self):
+        self.bus.key = 1
+        with self.assertRaises(ExceptionGroup):
+            await self.simulate([])
+        self.pan.assert_not_called()
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
+    async def test_scan(self):
+        async def quick(seconds):
+            self.g.check()
+        self.g.pause = quick
+        await self.g.run("scan", self.folder, lambda: b"test")
+        self.assertEqual(self.pan.call_count, 3)
+        self.assertFalse(any(x[2] for x in self.bus.writes))
+
+    async def test_stop(self):
+        task = asyncio.create_task(self.simulate([1200]))
+        async with asyncio.timeout(2):
+            while not any(x[2] for x in self.bus.writes):
+                await asyncio.sleep(.002)
+            reader = asyncio.StreamReader()
+            reader.feed_data(b'{"op":"stop"}\n')
+            writer = Mock(drain=AsyncMock())
+            with patch.object(drive, "check_peer"):
+                await self.g.handle(reader, writer)
+            self.assertTrue(self.g.done.is_set())
+            await task
+        self.assertTrue(all(x[2] == 0 for x in self.bus.writes[-8:]))
+        self.assertEqual(self.g.remaining, 2)
